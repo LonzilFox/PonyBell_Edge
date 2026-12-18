@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pony Bell · 后台提醒</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="common.js" defer></script>
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="s-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7 5.6a1.7 1.7 0 0 1 2.55-1.47l11 6.4a1.7 1.7 0 0 1 0 2.94l-11 6.4A1.7 1.7 0 0 1 7 18.4z"/></symbol>
+    <symbol id="s-private" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3.4"/><path d="m4 7 6.4 5a2.7 2.7 0 0 0 3.2 0L20 7"/></symbol>
+    <symbol id="s-party" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1c0-3 2.6-5 7-5s7 2 7 5v1M15 4.7a3.5 3.5 0 0 1 0 6.5m2 3c3.4.4 5 2.3 5 5v.8"/></symbol>
+    <symbol id="s-local" viewBox="0 0 24 24"><path d="M21 11a8 8 0 0 1-8 8h-2l-6.5 2 1.1-4.2A8 8 0 0 1 11 3h2a8 8 0 0 1 8 8Z"/><path d="M8 11h.1m3.9 0h.1m3.9 0h.1" stroke-width="2.6"/></symbol>
+    <symbol id="s-down" viewBox="0 0 24 24"><path d="M2 3l20 18M8.5 5A15 15 0 0 1 22 8m-20 0 2.8-1.7M5 12a11 11 0 0 1 4-2m5-.2a10.3 10.3 0 0 1 5 2.2M8.8 16a5.5 5.5 0 0 1 6.4 0"/><circle cx="12" cy="19.4" r=".7"/></symbol>
+    <symbol id="s-vol" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9zm13 0a4.5 4.5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/></symbol>
+    <symbol id="s-moon" viewBox="0 0 24 24"><path d="M20.3 14A8.6 8.6 0 0 1 10 3.6 8.7 8.7 0 1 0 20.3 14ZM17 3v5m-2.5-2.5h5"/></symbol>
+    <symbol id="s-clock" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m0 4v4l3 1.8M18 8l2-2"/></symbol>
+    <symbol id="s-arrow" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  </svg>
+  <main>
+    <header>
+      <img src="icons/128.png" alt="" width="44" height="44">
+      <div class="headcopy">
+        <h1>Pony Bell</h1>
+        <div role="status" id="status"><i></i><span id="statusText">正在检查游戏页面…</span></div>
+      </div>
+      <label class="switch main" title="提醒总开关"><input id="enabled" type="checkbox" aria-label="提醒总开关"><span></span></label>
+    </header>
+    <div id="hint" hidden></div>
+    <section class="card" aria-label="提醒方式">
+      <div class="volume">
+        <label for="volume"><svg><use href="#s-vol"/></svg>音量</label>
+        <input id="volume" type="range" min="0" max="100" step="1" value="72">
+        <output id="level" for="volume">72%</output>
+      </div>
+      <label class="background">
+        <svg><use href="#s-moon"/></svg><span>仅在后台提醒</span>
+        <span class="switch"><input type="checkbox" id="backgroundOnly"><span></span></span>
+      </label>
+      <div id="decisionText" role="status" hidden></div>
+    </section>
+    <section class="card"><label class="background"><svg><use href="#s-clock"/></svg><span>后台保活（实验性）</span><span class="switch"><input type="checkbox" id="keepActive"><span></span></span></label></section>
+    <div class="sectiontitle"><h2>提示音</h2><span>点击 ▶ 试听</span></div>
+    <section id="channels" class="card" aria-label="各类提示音"></section>
+    <button id="delayed" class="primary"><svg><use href="#s-clock"/></svg><span>5 秒后后台试听</span></button>
+    <div role="status" class="feedback" id="feedback">点击后可切换到其他软件</div>
+    <details id="audioDiagnostics">
+      <summary>消息与音频诊断<svg><use href="#s-arrow"/></svg></summary>
+      <div class="extra">
+        <div id="watchSummary" class="diagnostics"></div>
+        <p id="listenTip"></p>
+        <button class="primary" id="copyAudioLog">复制诊断日志</button>
+        <div class="tools">
+          <button id="directAudio">直接试听</button>
+          <button id="resetAudio">重置后台播放器</button>
+        </div>
+        <pre id="audioLog" tabindex="0" aria-label="消息与音频诊断日志"></pre>
+      </div>
+    </details>
+    <details id="settings">
+      <summary>筛选与监听状态<svg><use href="#s-arrow"/></svg></summary>
+      <div class="extra">
+        <label class="field">私聊提醒间隔 <span class="gapInput"><input type="number" id="personalGap" min="0" max="86400" step="any" inputmode="decimal" required> 秒</span></label>
+        <label class="field">队伍提醒间隔 <span class="gapInput"><input type="number" id="partyGap" min="0" max="86400" step="any" inputmode="decimal" required> 秒</span></label>
+        <label class="field">附近消息提醒间隔 <span class="gapInput"><input type="number" id="localGap" min="0" max="86400" step="any" inputmode="decimal" required> 秒</span></label>
+        <label class="field">掉线提醒间隔 <span class="gapInput"><input type="number" id="disconnectGap" min="0" max="86400" step="any" inputmode="decimal" required> 秒</span></label>
+        <label class="field">重连提醒间隔 <span class="gapInput"><input type="number" id="reconnectingGap" min="0" max="86400" step="any" required> 秒</span></label>
+        <label class="field">恢复提醒间隔 <span class="gapInput"><input type="number" id="recoveredGap" min="0" max="86400" step="any" required> 秒</span></label>
+        <p>输入 0–86400 秒，支持小数。0 表示不限制提醒间隔。</p>
+        <label for="keywords">Local 关键词</label>
+        <input type="text" id="keywords" maxlength="180" autocomplete="off" placeholder="留空提醒全部，用逗号分隔多个词">
+        <label for="selfName">我的角色名</label>
+        <input type="text" id="selfName" maxlength="100" autocomplete="off" placeholder="选填，忽略同名角色发出的消息">
+        <div class="diagnostics">
+          <span id="observed">尚未识别到新消息</span>
+          <span id="latest">本次浏览器会话暂无提醒</span>
+          <span id="testResult">尚未进行后台试听</span>
+        </div>
+        <p>建议展开游戏聊天记录，选中 Local 并显示公聊、私聊和队伍消息。将 pony.town 加入 Edge 性能设置中的常驻网站。</p>
+        <p>仅在本机处理。扩展不保存聊天正文，不会自动操作角色。</p>
+      </div>
+    </details>
+  </main>
+</body>
+</html>

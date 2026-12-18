@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Rolling chat tests</title>
+<style>
+body{background:#131b26;color:#def4ee;font:14px/1.6 system-ui;margin:24px}
+pre{white-space:pre-wrap}.chat-log{max-height:60px;overflow:auto;position:absolute;left:-1800px}
+</style>
+<h1>Rolling chat and audio dispatch</h1>
+<p>Offline test with a simulated media output. No game account is used.</p>
+<pre id="report"></pre>
+<div class="chat-log">
+  <div class="chat-log-tabs-container">
+    <a class="chat-log-tab active">Local</a><a class="chat-log-tab">Personal</a>
+    <a class="chat-log-tab">Party</a><a class="chat-log-tab chat-log-tab-whisper">Example</a>
+  </div>
+  <div class="chat-log-scroll"><div class="chat-log-scroll-inner"></div></div>
+</div>
+<script src="runtime.js"></script>
+<script src="../PonyBell/common.js"></script>
+<script src="../PonyBell/chat.js"></script>
+<script src="../PonyBell/worker.js"></script>
+<script src="../PonyBell/speaker.js"></script>
+<script>
+let bodyNode=document.querySelector('.chat-log-scroll-inner');
+const rowHTML=(i,type='say')=>'<div class="chat-line chat-line-'+type+'"><span class="chat-line-timestamp">18:16</span><span class="chat-line-name">Example</span> <span class="chat-line-message">Synthetic #'+i+'</span></div>';
+let data=Array.from({length:100},(_,i)=>rowHTML(i));
+bodyNode.innerHTML=data.join('');
+</script>
+<script src="../PonyBell/watch.js"></script>
+<script>
+(async()=>{
+ const log=document.getElementById('report');
+ const pause=()=>new Promise(r=>setTimeout(r,16));
+ const last=a=>a[a.length-1];
+ let count=0;
+ function check(cond,label) {
+   if(!cond)throw Error(label);
+   count++;
+   log.textContent+='✓ '+label+'\n';
+ }
+ function change(cfg){mock.config={...mock.config,...cfg};configListener({config:{newValue:mock.config}},'local')}
+ async function step(label,fn,want='',dt=2100) {
+   now+=dt;
+   audioStarts.length=sent.length=outbound.length=0;
+   await fn();await pause();
+   const got=audioStarts.map(file=>file.replace('.wav','')).join(' ');
+   check(got===want,label+(got===want?'':' [got '+got+', want '+want+']'));
+   if(want && !last(sessionData.audioLog.filter(e=>e.stage==='audio response'))?.ok)throw Error('Audio response missing');
+ }
+ function push(i,kind){data.shift();data.push(rowHTML(i,kind))}
+ function append(i,kind){
+   push(i,kind);bodyNode.firstElementChild.remove();
+   bodyNode.insertAdjacentHTML('beforeend',last(data));
+ }
+ function rebuild(i,kind){push(i,kind);bodyNode.innerHTML=data.join('')}
+ function repaint(i,kind) {
+   push(i,kind);
+   const temp=document.createElement('div');
+   [...bodyNode.children].forEach((node,j)=>{
+      temp.innerHTML=data[j];
+      node.className=temp.firstElementChild.className;
+      node.innerHTML=temp.firstElementChild.innerHTML;
+   });
+ }
+ function replaceRoot() {
+   const el=bodyNode.cloneNode(false);
+   el.innerHTML=data.join('');
+   bodyNode.replaceWith(el);bodyNode=el;
+ }
+ const tabs=document.querySelectorAll('.chat-log-tab');
+ function select(n){tabs.forEach((el,i)=>el.classList.toggle('active',i===n))}
+ await pause();
+ const initial=last(allStates);
+ check(initial.bg && initial.ready && initial.rows===100 && initial.roots===3 && initial.tabs===4 &&
+   !audioStarts.length && !sent.length,'Initial 100-row history is silent in a background tab');
+ await step('Ordinary rolling append',()=>append(100,'say'),'local');
+ await step('Move the first row to the end and reuse it',()=>{
+   push(101,'party');
+   const node=bodyNode.firstElementChild;bodyNode.append(node);
+   node.className='chat-line chat-line-party';
+   node.lastElementChild.firstChild.data='Synthetic #101';
+ },'party');
+ await step('Update 100 DOM elements in place',()=>repaint(102,'whisper'),'personal');
+ await step('Rebuild all rows with 99 old messages',()=>rebuild(103,'whisper'),'personal');
+ await step('Replace the whole scroll container and add one row',()=>{push(104,'party');replaceRoot()},'party');
+ await step('A membership-preserving repaint is silent',()=>replaceRoot());
+ await step('Replace the text of the last slot only',()=>{
+   data[99]=rowHTML(105,'party');bodyNode.lastElementChild.lastElementChild.firstChild.data='Synthetic #105';
+ },'party');
+ await step('History remains silent on a periodic rescan',()=>{
+   probeCallback({to:'watch',op:'probe'},null,()=>{});
+ });
+ await step('Split clear and remount retain the rolling baseline',async()=>{
+   bodyNode.innerHTML='';await pause();rebuild(106,'whisper');
+ },'personal');
+ await step('Delayed text in an empty shell',async()=>{
+   push(107,'party');bodyNode.firstElementChild.remove();
+   const el=document.createElement('div');el.className='chat-line chat-line-party';bodyNode.append(el);
+   await pause();const tmp=document.createElement('div');tmp.innerHTML=last(data);el.innerHTML=tmp.firstChild.innerHTML;
+ },'party');
+ await step('Repeated identical message with a fresh DOM row',()=>append(107,'party'),'party');
+ await step('Simultaneous unread marker and line produce one alert',()=>{
+   append(108,'whisper');tabs[1].setAttribute('data-unread-count','2');
+ },'personal');
+ await step('Same unread badge on a replacement tab stays quiet',()=>{
+   const el=tabs[1].cloneNode(true);tabs[1].replaceWith(el);
+ });
+ let float;
+ await step('Floating whisper outside the active log',()=>{
+   float=document.createElement('div');float.className='whisper-notification';float.textContent='Synthetic popup';document.body.append(float);
+ },'personal');
+ await step('Delayed copy in the log does not sound twice',()=>append(109,'whisper'),'',100);
+ await step('Unrelated toasts stay quiet',()=>{
+   float.remove();float=document.createElement('div');float.className='toast';float.textContent='Saved preferences';document.body.append(float);
+ });
+ await step('New floating row while the main list stays fixed',()=>{float.innerHTML=rowHTML(110,'party')},'party');
+ await step('Reused floating message text',()=>{float.querySelector('.chat-line-message').firstChild.data='Synthetic #111'},'party');
+ await step('Switch to another tab with 100 different entries',()=>{
+   float.remove();select(2);data=Array.from({length:100},(_,i)=>rowHTML(200+i,'party'));replaceRoot();
+ });
+ await step('Head-first rolling log',()=>{data.pop();data.unshift(rowHTML(301,'party'));bodyNode.innerHTML=data.join('')},'party');
+ await step('Loading older history in front of a growing list is silent',()=>{
+   data.unshift(rowHTML(120,'party'));bodyNode.insertAdjacentHTML('afterbegin',data[0]);
+ });
+ await step('Reset to Local without replay',()=>{
+   select(0);data=Array.from({length:100},(_,i)=>rowHTML(400+i,'say'));replaceRoot();
+ });
+ await step('Cooldown blocks only the same channel',()=>append(500,'say'),'local');
+ await step('Local cooldown below one second',()=>rebuild(501,'say'),'',999);
+ await step('Local cooldown expires exactly at one second',()=>rebuild(502,'say'),'local',1);
+ await step('A whisper bypasses the separate Local cooldown',()=>repaint(503,'whisper'),'personal',10);
+ await step('A foreground message is detected and filtered',()=>{
+   background=false;focused=true;append(504,'whisper');
+ });
+ check(sent.length===1 && sessionData.audioLog.some(x=>x.stage==='filtered'&&x.bg===false),'The worker records the foreground decision');
+ await step('Visible but unfocused window still qualifies',()=>{focused=false;append(505,'whisper')},'personal');
+ await step('Foreground-only restriction can be turned off',()=>{change({backgroundOnly:false});focused=true;rebuild(506,'party')},'party');
+ await step('Keyword filters still apply to recycled slots',()=>{change({keywords:'missing'});repaint(507,'say')});
+ await step('Keyword match on new content',()=>{change({keywords:'Synthetic'});rebuild(508,'say')},'local');
+ await step('Own display name is respected',()=>{change({selfName:'Example'});append(509,'whisper')});
+ await step('Self filter can be cleared',()=>{change({selfName:'',keywords:''});rebuild(510,'whisper')},'personal');
+ await step('Burst containing 3 channels reaches all three playback requests',()=>{
+   push(511,'say');push(512,'party');push(513,'whisper');bodyNode.innerHTML=data.join('');
+ },'local party personal');
+ await step('Party notification in the panel outside the scrolling list',()=>{
+   float=document.createElement('div');float.className='party-notification';
+   float.innerHTML=rowHTML(514,'say');
+   document.querySelector('.chat-log').append(float);
+ },'party');
+ check(sessionData.decision.source==='popup' && sessionData.decision.code==='started','The worker retains the popup source');
+ await step('Nested private chat in an overlay ignores connection phrases',()=>{
+   float.remove();float=document.createElement('div');float.className='notification whisper-notification';
+   float.innerHTML=rowHTML('Reconnecting...','say');document.body.append(float);
+ },'personal');
+ await step('A popup, an unread badge and the log only sound once',async()=>{
+   float.remove();float=document.createElement('div');float.className='whisper-notification';
+   float.innerHTML=rowHTML(515,'whisper');document.body.append(float);
+   await pause();document.querySelectorAll('.chat-log-tab')[1].setAttribute('data-unread-count','4');
+   await pause();rebuild(515,'whisper');
+ },'personal');
+ await step('A chat row with an extra metadata class still has a sender',()=>{
+   float.remove();append(516,'whisper');bodyNode.lastElementChild.classList.add('chat-line-meta-line');
+ },'personal');
+ await step('A marker on a background active tab can be the only new signal',()=>{
+   background=true;focused=false;change({backgroundOnly:true});tabs[0].setAttribute('data-unread-count','1');
+ },'local');
+ await step('The same marker is not replayed on focus',()=>{
+   background=false;focused=true;window.dispatchEvent(new Event('focus'));
+ });
+ await step('Recycled row in front remains silent with the default setting',()=>repaint(517,'whisper'));
+ check(sessionData.decision.code==='foreground' && sessionData.decision.source==='line','The silent foreground event retains a useful reason');
+ await step('New background message after that foreground filter',()=>{
+   background=true;focused=false;window.dispatchEvent(new Event('blur'));rebuild(518,'whisper');
+ },'personal',100);
+ await step('A system-only redraw has no chat alert',()=>{
+   push(519,'system');bodyNode.innerHTML=data.join('');
+ });
+ await step('Private alert after an unrelated system row',()=>rebuild(520,'whisper'),'personal');
+ check(last(allStates).received>0 && last(allStates).standalone>=3 && last(allStates).mutations>0 && last(allStates).mode==='shift','Diagnostics report changes and popup detections at a fixed row count');
+ await step('A hidden preloaded floating message stays silent',()=>{
+   float=document.createElement('div');float.className='whisper-notification';
+   float.style.display='none';float.textContent='Synthetic upcoming whisper';document.body.append(float);
+ });
+ await step('A short-lived whisper revealed by style alone is recognized',()=>{float.style.display='block'},'personal');
+ await step('Moving an existing popup stays quiet',()=>{float.style.top='3px'});
+ await step('Clear the popup',()=>float.remove());
+ check(!JSON.stringify([allStates,sessionData,sent]).match(/Synthetic|Example/),'Chat text and player names stay out of diagnostics');
+ check(!sessionData.audioLog.some(e=>e.stage==='scan error' || e.stage==='startup error'),'No scanner errors');
+ check(last(allStates).rows===100,'Still watching exactly 100 displayed rows');
+ log.textContent+='\nPASS '+count+' checks';
+ document.title='PASS '+count+' rolling chat tests';
+})().catch(e=>{document.title='FAIL '+e.message;document.getElementById('report').textContent+='\nFAIL '+e.message});
+</script>
+</html>

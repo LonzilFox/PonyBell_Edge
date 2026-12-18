@@ -1,0 +1,110 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Testing chat observer</title>
+<style>body{font:14px/1.35 system-ui}pre{white-space:pre-wrap}#fixture{position:absolute;left:-2000px;width:500px}</style>
+<div id="fixture">
+  <div class="chat-log">
+    <div class="chat-log-tabs-container"><a class="chat-log-tab active">Local</a><a class="chat-log-tab">Personal</a><a class="chat-log-tab">Party</a></div>
+    <div class="chat-log-scroll-inner"><div class="chat-line">Preexisting chat history</div></div>
+  </div>
+</div>
+<h2>Local chat observer regression tests</h2><pre id="report"></pre>
+<script src="runtime.js"></script>
+<script src="../PonyBell/common.js"></script>
+<script src="../PonyBell/chat.js"></script>
+<script src="../PonyBell/worker.js"></script>
+<script src="../PonyBell/speaker.js"></script>
+<script src="../PonyBell/watch.js"></script>
+<script>
+(async()=>{
+ const log=document.querySelector('#report'), holder=document.querySelector('.chat-log'), fixture=document.querySelector('#fixture');
+ const tabs=document.querySelectorAll('.chat-log-tab');
+ let list=document.querySelector('.chat-log-scroll-inner'), checks=0;
+ const tick=()=>new Promise(r=>setTimeout(r,12));
+ function ok(cond,label) {
+    if(!cond)throw Error(label);
+    checks++;
+    log.textContent+='✓ '+label+'\n';
+ }
+ function change(cfg){mock.config={...mock.config,...cfg};configListener({config:{newValue:mock.config}},'local')}
+ function row(kind='',body='hello',name='A',lead=''){
+   const rec=document.createElement('div'); rec.className='chat-line '+kind;
+   rec.innerHTML='<span class="chat-line-timestamp">[15:04]</span> '+lead+'<span class="chat-line-name">['+name+']</span> '+body;
+   list.append(rec);return rec;
+ }
+ function system(content) {
+   const rec=document.createElement('div'); rec.className='chat-line chat-line-meta-line'; rec.textContent=content; list.append(rec);
+ }
+ function tab(n) {tabs.forEach((el,i)=>el.classList.toggle('active',i===n))}
+ async function step(label,fn,want='',dt=21000){
+   now+=dt;outbound.length=0;fn();await tick();
+   const got=outbound.map(m=>m.kind+'-'+m.source+(m.why?'-'+m.why:'')).join(' ');
+   ok(got===want,label+(got===want?'':' [got '+got+', want '+want+']'));
+ }
+ await tick();
+ ok(!outbound.length && allStates[allStates.length-1]?.ready && allStates[allStates.length-1]?.active==='local','Initial history is silent and the chat log is detected');
+ await step('Local chat in background',()=>row('','first local'),'local-line');
+ await step('Flood control on Local',()=>row(),'',500);
+ await step('Private chat unaffected by Local cooldown',()=>row('chat-line-whisper'),'personal-line',0);
+ await step('Party message while Local selected',()=>row('chat-line-party'),'party-line',20);
+ await step('Whisper thought variant',()=>row('chat-line-whisper-thinking'),'personal-line');
+ await step('Party thought variant',()=>row('chat-line-party-thinking'),'party-line');
+ await step('Ignore announcements, system entries and outgoing private messages',()=>{
+   row('chat-line-whisper','hi','B','To ');row('chat-line-whisper-thinking','hi','C','Thinks to ');row('chat-line-me');row('chat-line-announcement');system('Everyone is welcome');
+ });
+ await step('Do not interpret player conversation as a connection error',()=>row('chat-line-whisper','To all: you have been disconnected from the server'),'personal-line');
+ await step('Another player leaving is not our disconnect',()=>{system('Alex disconnected from the server');system('Your friend was kicked from the party')});
+ await step('Ignore hourly reset notices',()=>system('Server maintenance starts in one hour'));
+ await step('Suppress own display name',()=>{change({selfName:'My Name'});row('chat-line-party','Hi','MY NAME')});
+ await step('Keyword miss',()=>{change({keywords:'Fox，雪'});row('','no keywords')});
+ await step('Keyword match (case insensitive)',()=>row('','hey fOx!'),'local-line');
+ await step('Keyword match (Chinese)',()=>row('','小雪'),'local-line');
+ await step('Private toggle',()=>{change({personal:false});row('chat-line-whisper')});
+ await step('Background-only when foreground',()=>{change({personal:true,keywords:''});background=false;focused=true;row('chat-line-whisper')});
+ await step('Another app is active but tab is still visible',()=>{focused=false;row('chat-line-whisper')},'personal-line');
+ await step('Foreground mode',()=>{change({backgroundOnly:false});focused=true;row('chat-line-party')},'party-line');
+ await step('Muted',()=>{change({volume:0});row('chat-line-party')});
+ await step('Master switch',()=>{change({enabled:false,volume:70});row('chat-line-whisper')});
+ await step('Switch chat tab and render its history',()=>{change({enabled:true});tab(1);list.replaceChildren();row('chat-line-whisper');row('chat-line-whisper')});
+ await step('New message in selected tab',()=>row('chat-line-whisper'),'personal-line');
+ await step('Ignore prepend of older messages',()=>{list.prepend(list.firstElementChild.cloneNode(true))});
+ await step('Ignore a complete history reload',()=>{list.replaceChildren();row('chat-line-party');row('chat-line-whisper')});
+ await step('Ignore chat close',()=>{holder.style.display='none'});
+ await step('Silent reopen',()=>{holder.style.display='';tab(0);list.replaceChildren();row('');row('chat-line-party')});
+ await step('New private unread marker',()=>tabs[1].classList.add('unread'),'personal-badge');
+ await step('Unrelated changes do not repeat marker',()=>tabs[1].classList.add('unrelated'));
+ await step('Removing unread is silent',()=>tabs[1].classList.remove('unread'));
+ await step('Line and badge together, single sound',()=>{row('chat-line-whisper');tabs[1].classList.add('unread')},'personal-line');
+ await step('Clicking away removes marker silently',()=>{tabs[1].classList.remove('unread')});
+ await step('A new per-player whisper badge is recognized',()=>{
+   const el=document.createElement('a');el.className='chat-log-tab chat-log-tab-whisper has-unread';el.textContent='Test pony';tabs[1].parentElement.append(el)
+ },'personal-badge');
+ await step('Numeric party marker',()=>tabs[2].setAttribute('data-unread','1'),'party-badge');
+ await step('Numeric marker increment',()=>tabs[2].setAttribute('data-unread','2'),'party-badge');
+ await step('Numeric marker reset',()=>tabs[2].setAttribute('data-unread','0'));
+ await step('Replacing whole log preserves silent baseline',()=>{const replacement=list.cloneNode(true);list.replaceWith(replacement);list=replacement});
+ await step('New row in remounted log',()=>row('chat-line-whisper'),'personal-line');
+ await step('Independent channels in one batch',()=>{row('');row('chat-line-party');row('chat-line-whisper')},'local-line party-line personal-line');
+ let shell;
+ await step('Empty row placeholder',()=>{shell=document.createElement('div');shell.className='chat-line chat-line-whisper';list.append(shell)});
+ await step('Lazy row render',()=>{shell.textContent='New message'},'personal-line');
+ await step('Translation / content edit ignored',()=>{shell.textContent+=' (translated)'});
+ await step('A busy location still yields only one local sound in a burst',()=>{for(let i=0;i<150;i++)row('','Hello '+i)},'local-line');
+ await step('A private message following the burst still alerts',()=>row('chat-line-whisper','hey'),'personal-line',2);
+ await step('Offline signal',()=>{connected=false;window.dispatchEvent(new Event('offline'))},'disconnect-status-network');
+ await step('No repeated sound through outage',()=>window.dispatchEvent(new Event('offline')));
+ await step('Network restored',()=>{connected=true;window.dispatchEvent(new Event('online'))},'recovered-status-recovered');
+ let modal;
+ await step('Disconnect dialog after inactivity',()=>{modal=document.createElement('div');modal.setAttribute('role','dialog');modal.textContent='You have been kicked for inactivity';fixture.append(modal)},'disconnect-status-dialog');
+ await step('Transition to reconnecting',()=>{modal.textContent='Reconnecting...'},'reconnecting-status-reconnecting');
+ await step('Persistent reconnect dialog suppressed',()=>{modal.textContent='Reconnecting...'});
+ await step('Dismiss and re-arm',()=>{modal.remove()},'recovered-status-recovered');
+ await step('Server system message',()=>system('Disconnected from server'),'disconnect-status-dialog');
+ await step('After reconnect',()=>{row('chat-line-party')},'recovered-status-recovered party-line');
+ await step('Back to character selection',()=>{holder.remove();const btn=document.createElement('button');btn.className='btn-success';btn.textContent='Play Safe server';fixture.append(btn)},'disconnect-status-menu');
+ let state;probeCallback({to:'watch',op:'probe'},null,v=>{state=v});
+ ok(state.down==='menu'&&!state.ready,'Diagnostic reports an exited game');
+ ok(!JSON.stringify([outbound,allStates,state]).includes('New message') && !JSON.stringify(state).includes('hello'),'State contains no chat text');
+ document.title='PASS '+checks+' DOM tests';
+})().catch(e=>{document.title='FAIL '+e.message;document.getElementById('report').textContent+='\nFAIL '+e.message});
+</script>
